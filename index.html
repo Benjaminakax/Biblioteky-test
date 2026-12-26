@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Biblioteky</title>
+<link rel="manifest" href="/manifest.json">
+<style>
+:root{--bg:#eef2fb;--card:#fff;--text:#152043;--line:#d5ddf2;--accent:#3346c4;--on:#fff;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1330;--card:#19204a;--text:#eef1ff;--line:#303a73;--accent:#8fa2ff;--on:#0e1330;color-scheme:dark}}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif}
+header{background:linear-gradient(135deg,#1b1f6b,#3346c4 60%,#0e8f8a);color:#fff;padding:32px 20px;text-align:center;border-radius:0 0 28px 28px}
+header h1{font:700 2.4rem Georgia,serif;margin:0}
+header b{display:block;margin-top:14px;font-size:1.1rem}
+main{max-width:600px;margin:auto;padding:16px}
+h2{font-family:Georgia,serif}
+.card{background:var(--card);border:1px solid var(--line);border-left:6px solid var(--accent);border-radius:14px;padding:14px;margin:14px 0;overflow-wrap:anywhere}
+.card>strong{font-size:1.15rem}
+input,button,a.btn{display:block;width:100%;box-sizing:border-box;font:inherit;padding:12px;margin:8px 0;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--text)}
+button,a.btn{background:var(--accent);color:var(--on);border:0;font-weight:600;text-align:center;text-decoration:none}
+#msg{font-weight:600;position:sticky;top:0;background:var(--bg)}
+</style></head><body>
+<header><h1>Biblioteky</h1><b>RAKOTOMALALA Benjamina</b>Professeur de Physique-Chimie
+<p>Bienvenue ! Retrouvez ici mes cours en vidéo pour comprendre, réviser et progresser à votre rythme.</p></header>
+<main>
+<p id="msg" role="status"></p>
+<div id="app">Chargement…</div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// Remplacez par VOS numéros mobile money et le nom du titulaire
+const NUMEROS={mvola:"034 14 249 68",orange:"032 48 515 00",airtel:"033"};
+const TITULAIRE="RAKOTOMALALA Benjamina/RAMAROFARA Genha Nelisse";
+const NOMS={mvola:"MVola",orange:"Orange Money",airtel:"Airtel Money"};
+const $=id=>document.getElementById(id);
+const dire=t=>$("msg").textContent=t;
+function el(tag,texte,props){const e=document.createElement(tag);if(texte)e.textContent=texte;Object.assign(e,props||{});return e}
+const champ=(ph,type="text")=>el("input","",{placeholder:ph,type,ariaLabel:ph});
+function carte(...x){const c=el("div","",{className:"card"});c.append(...x);return c}
+function bouton(t,action){const b=el("button",t,{type:"button"});b.onclick=async()=>{b.disabled=true;dire("");try{await action()}catch(e){dire("Erreur : "+e.message)}b.disabled=false};return b}
+const ok=r=>{if(r.error)throw r.error;return r.data};
+let sb;
+
+async function afficher(){
+  const {data:{session}}=await sb.auth.getSession();
+  const app=$("app");
+  const cours=ok(await sb.from("courses").select("*").order("subject"));
+  let admin=false,achats=[],fichiers=[];
+  if(session){
+    admin=ok(await sb.from("admins").select("user_id")).length>0;
+    achats=ok(await sb.from("purchases").select("*, courses(title,price_ar)").order("created_at",{ascending:false}));
+    fichiers=ok(await sb.from("course_files").select("*"));
+  }
+  app.replaceChildren();
+  if(!session){
+    const mail=champ("E-mail","email"),mdp=champ("Mot de passe (6 caractères minimum)","password");
+    const ids=()=>({email:mail.value.trim(),password:mdp.value});
+    app.append(carte(el("h2","Mon compte"),mail,mdp,
+      bouton("Se connecter",async()=>{ok(await sb.auth.signInWithPassword(ids()));await afficher()}),
+      bouton("Créer un compte",async()=>{const d=ok(await sb.auth.signUp(ids()));if(d.session)await afficher();else dire("Compte créé. Confirmez votre e-mail, puis connectez-vous.")})));
+  }else{
+    app.append(bouton("Se déconnecter",async()=>{ok(await sb.auth.signOut());await afficher()}),
+      bouton("Actualiser",afficher));
+  }
+  if(admin)panneauAdmin(app,achats);
+  app.append(el("h2","Cours"));
+  if(!cours.length)app.append(el("p","Aucun cours pour le moment."));
+  for(const c of cours){
+    const bloc=carte(el("strong",c.title),el("div",c.subject+", "+c.price_ar+" Ar"));
+    const f=fichiers.find(x=>x.course_id===c.id);
+    const mien=achats.filter(a=>a.course_id===c.id&&a.user_id===session?.user.id);
+    for(const [url,nom] of [[f?.exercises_url,"Exercices (PDF)"],[f?.correction_url,"Correction (PDF)"]])
+      if(url?.startsWith("https://"))bloc.append(el("a",nom,{className:"btn",href:url,target:"_blank",rel:"noopener"}));
+    if(f&&f.video_id.startsWith("https://"))bloc.append(el("a","Télécharger la vidéo",{className:"btn",href:f.video_id,target:"_blank",rel:"noopener"}));
+    else if(mien.some(a=>a.status==="pending"))bloc.append(el("p","Paiement en cours de vérification."));
+    else if(mien.some(a=>a.status==="approved"))bloc.append(el("p","Paiement validé. La vidéo n'est pas encore disponible."));
+    else if(session){
+      if(mien.some(a=>a.status==="rejected"))bloc.append(el("p","Paiement refusé. Vérifiez la référence et réessayez."));
+      const zone=el("div");
+      for(const op in NOMS)bloc.append(bouton("Payer avec "+NOMS[op],async()=>formulaire(zone,c,op)));
+      bloc.append(zone);
+    }else bloc.append(el("p","Connectez-vous pour acheter ce cours."));
+    if(admin)boutonsAdmin(bloc,c,f);
+    app.append(bloc);
+  }
+}
+
+const pdfOk=(...x)=>x.every(i=>!i.value.trim()||i.value.trim().startsWith("https://"));
+const champsPdf=()=>[champ("Lien PDF des exercices (facultatif)","url"),champ("Lien PDF de la correction (facultatif)","url")];
+
+function boutonsAdmin(bloc,c,f){
+  const zone=el("div");
+  bloc.append(bouton("Modifier",async()=>{
+    const titre=champ("Titre"),matiere=champ("Matière"),prix=champ("Tarif en Ariary","number"),lien=champ("Lien du cours","url"),[exo,cor]=champsPdf();
+    exo.value=f?.exercises_url||"";cor.value=f?.correction_url||"";
+    titre.value=c.title;matiere.value=c.subject;prix.value=c.price_ar;lien.value=f?f.video_id:"";
+    zone.replaceChildren(titre,matiere,prix,lien,exo,cor,bouton("Enregistrer",async()=>{
+      if(!titre.value.trim()||!matiere.value.trim()||!prix.value||!lien.value.startsWith("https://"))return dire("Remplissez les quatre champs, avec un lien https://.");
+      if(!pdfOk(exo,cor))return dire("Les liens PDF doivent commencer par https://.");
+      ok(await sb.from("courses").update({title:titre.value.trim(),subject:matiere.value.trim(),price_ar:Math.round(+prix.value)}).eq("id",c.id));
+      ok(await sb.from("course_files").upsert({course_id:c.id,video_id:lien.value.trim(),exercises_url:exo.value.trim()||null,correction_url:cor.value.trim()||null}));
+      await afficher();dire("Cours modifié.");
+    }),bouton("Annuler",async()=>zone.replaceChildren()));
+  }),bouton("Supprimer",async()=>{
+    if(!confirm("Supprimer « "+c.title+" » ?"))return;
+    const r=await sb.from("courses").delete().eq("id",c.id);
+    if(r.error?.code==="23503")return dire("Impossible : ce cours a déjà des demandes d'achat.");
+    ok(r);await afficher();dire("Cours supprimé.");
+  }),zone);
+}
+
+function formulaire(zone,c,op){
+  if(NUMEROS[op].replace(/\D/g,"").length!==10)return dire("Paiement pas encore disponible : numéro non configuré.");
+  const tel=champ("Votre numéro qui a payé","tel"),ref=champ("Référence de la transaction");
+  zone.replaceChildren(el("p","Envoyez "+c.price_ar+" Ar par "+NOMS[op]+" au "+NUMEROS[op]+" ("+TITULAIRE+"), puis saisissez la référence reçue par SMS."),tel,ref,
+    bouton("Envoyer pour vérification",async()=>{
+      if(!tel.value.trim()||!ref.value.trim())return dire("Remplissez les deux champs.");
+      ok(await sb.from("purchases").insert({course_id:c.id,operator:op,phone:tel.value.trim(),reference:ref.value.trim()}));
+      await afficher();dire("Demande envoyée.")}));
+}
+
+function panneauAdmin(app,achats){
+  app.append(el("h2","Paiements à vérifier"));
+  const attente=achats.filter(a=>a.status==="pending");
+  if(!attente.length)app.append(el("p","Aucun paiement en attente."));
+  for(const a of attente){
+    const decider=async status=>{ok(await sb.from("purchases").update({status}).eq("id",a.id));await afficher()};
+    app.append(carte(el("strong",a.courses.title+", "+a.courses.price_ar+" Ar"),
+      el("div",NOMS[a.operator]+", numéro "+a.phone),el("div","Référence : "+a.reference),
+      bouton("Valider (argent reçu)",()=>decider("approved")),bouton("Refuser",()=>decider("rejected"))));
+  }
+  const titre=champ("Titre du cours"),matiere=champ("Matière"),prix=champ("Prix en Ariary","number"),lien=champ("Lien de la vidéo (https://…)","url"),[exo,cor]=champsPdf();
+  app.append(carte(el("h2","Ajouter un cours"),titre,matiere,prix,lien,exo,cor,
+    bouton("Ajouter",async()=>{
+      if(!titre.value.trim()||!matiere.value.trim()||!prix.value||!lien.value.startsWith("https://"))return dire("Remplissez les quatre champs, avec un lien https://.");
+      if(!pdfOk(exo,cor))return dire("Les liens PDF doivent commencer par https://.");
+      const c=ok(await sb.from("courses").insert({title:titre.value.trim(),subject:matiere.value.trim(),price_ar:Math.round(+prix.value)}).select().single());
+      ok(await sb.from("course_files").insert({course_id:c.id,video_id:lien.value.trim(),exercises_url:exo.value.trim()||null,correction_url:cor.value.trim()||null}));
+      await afficher();dire("Cours ajouté.")})));
+}
+
+(async()=>{
+  try{sb=supabase.createClient("https://fyftqjrrfqakccgeupvd.supabase.co","sb_publishable_sUNzhl-7q5BxKh7sgqprkw_DVe-KOab");await afficher()}
+  catch(e){$("app").textContent="Impossible de charger. Vérifiez la connexion Internet. ("+e.message+")"}
+})();
+</script></body></html>
